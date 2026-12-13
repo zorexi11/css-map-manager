@@ -1,0 +1,55 @@
+name: Windows CI and source release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt -r requirements-build.txt
+          python -m pip check
+      - name: Run offline tests
+        run: python -m unittest -v
+      - name: Verify the Windows build
+        run: |
+          python -m PyInstaller --noconfirm --onefile --windowed --name CSS-Map-Manager app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath 'dist/CSS-Map-Manager.exe' -PathType Leaf)) { exit 1 }
+
+  draft-source-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Create a GitHub release draft for the selected tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -f LICENSE
+          grep -Fxq "# $RELEASE_TAG" RELEASE_NOTES.md
+          gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md
